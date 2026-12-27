@@ -115,14 +115,27 @@ async function supaGet(path){
 
 /* ---- Trae y arma los datos reales ---- */
 async function loadLive(){
-  // ---- KPIs EN VIVO: una fila por batería en battery_status ----
-  const st = await supaGet('/rest/v1/battery_status?select=battery_id,status');
-  let total = st.length, enUso = 0, listas = 0;
-  st.forEach(r=>{
-    if(r.status === 'en_equipo')  enUso++;
-    if(r.status === 'inventario') listas++;
+  // ---- KPIs EN VIVO: cuenta solo los pools configurados y la flota operativa ----
+  const incluidos = Object.keys(CONFIG.MINIMOS);   // los 5 pools que se muestran
+  const soloEstos = incluidos.length > 0;
+  const FUERA_FLOTA = ['en_servicio','scrap','retorno_servicio']; // no cuentan en el Total
+
+  const bl = await supaGet('/rest/v1/battery_list?select=battery_id,battery_pool,deleted');
+  const bs = await supaGet('/rest/v1/battery_status?select=battery_id,status');
+  const estado = {};
+  bs.forEach(r => { estado[r.battery_id] = r.status; });
+
+  let total = 0, enUso = 0, listas = 0;
+  bl.forEach(b => {
+    if(b.deleted === true) return;                               // excluye dadas de baja
+    if(soloEstos && incluidos.indexOf(b.battery_pool) < 0) return; // solo los 5 pools (sin Multi-Shifter/Yale)
+    const s = estado[b.battery_id];
+    if(FUERA_FLOTA.indexOf(s) >= 0) return;                      // excluye servicio/scrap
+    total++;
+    if(s === 'en_equipo')  enUso++;
+    if(s === 'inventario') listas++;
   });
-  const dispon = total - enUso;   // disponibles = todo lo que no está en uso
+  const dispon = total - enUso;   // disponibles = flota que no está en uso
 
   // ---- Histórico por pool (si pool_health_log tiene datos; sin filtro de fecha) ----
   const pools = {};
