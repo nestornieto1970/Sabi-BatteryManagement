@@ -37,6 +37,7 @@
   .pools{display:grid;gap:18px;flex:1}
   .pool{display:flex;flex-direction:column;gap:6px;min-width:0}
   .pool h3{font-size:16px;font-weight:700}
+  .poolsub{font-size:12px;color:var(--muted);margin-top:-2px}
   .pool .chart{flex:1;min-height:150px}
   svg{width:100%;height:100%;display:block}
   .axis{fill:var(--muted);font-size:11px}
@@ -126,8 +127,10 @@ async function loadLive(){
   bs.forEach(r => { estado[r.battery_id] = r.status; });
 
   let total = 0, enUso = 0, listas = 0;
+  const batPorPool = {};
   bl.forEach(b => {
     if(b.deleted === true) return;                               // excluye dadas de baja
+    batPorPool[b.battery_pool] = (batPorPool[b.battery_pool]||0) + 1; // activas por pool
     if(soloEstos && incluidos.indexOf(b.battery_pool) < 0) return; // solo los 5 pools (sin Multi-Shifter/Yale)
     const s = estado[b.battery_id];
     if(FUERA_FLOTA.indexOf(s) >= 0) return;                      // excluye servicio/scrap
@@ -136,6 +139,25 @@ async function loadLive(){
     if(s === 'inventario') listas++;
   });
   const dispon = total - enUso;   // disponibles = flota que no está en uso
+
+  // Equipos activos (total y por pool) para "Baterías por Equipo"
+  let equipos = null;
+  const eqPorPool = {};
+  try{
+    const eq = await supaGet('/rest/v1/equipment_list?select=equipment_id,battery_pool,deleted');
+    equipos = 0;
+    eq.forEach(e => {
+      if(e.deleted === true) return;
+      equipos++;
+      eqPorPool[e.battery_pool] = (eqPorPool[e.battery_pool]||0) + 1;
+    });
+  }catch(e){ equipos = null; }
+
+  // Ratio baterías/equipo por pool
+  const ratios = {};
+  Object.keys(eqPorPool).forEach(p => {
+    if(eqPorPool[p] > 0 && batPorPool[p]) ratios[p] = (batPorPool[p] / eqPorPool[p]).toFixed(1);
+  });
 
   // ---- Histórico por pool (si pool_health_log tiene datos; sin filtro de fecha) ----
   const pools = {};
@@ -149,7 +171,7 @@ async function loadLive(){
     });
   }catch(e){ /* sin histórico por pool */ }
 
-  return { pools, maxTs, kpis:{ total, enUso, dispon, ocho:0, listas } };
+  return { pools, maxTs, ratios, kpis:{ total, enUso, dispon, ocho:0, listas, equipos } };
 }
 
 /* ---- Datos de ejemplo (si no hay config) ---- */
@@ -171,19 +193,21 @@ function demoData(){
     CONFIG.MINIMOS[d.pool]={nombre:d.pool,min:d.min};
     pools[d.pool]=arr;
   });
-  const kpis={total:96,enUso:32,dispon:60,ocho:7,listas:58};
-  return { pools, maxTs:new Date().toISOString(), kpis };
+  const kpis={total:96,enUso:32,dispon:60,ocho:7,listas:58,equipos:69};
+  const ratios={"Rider Pallet":"1.2","Sit-Down":"1.5","Stockpicker":"1.5","Torres Altas":"1.9","Torres Bajas + RC":"1.4"};
+  return { pools, maxTs:new Date().toISOString(), ratios, kpis };
 }
 
 /* ---- Render KPIs ---- */
 function renderKpis(k){
   const pct = k.total ? Math.round((k.listas!=null?k.listas:k.dispon)/k.total*100) : 0;
   const listasTxt = k.listas!=null ? k.listas : '—';
+  const bxe = (k.equipos && k.equipos>0) ? (k.total/k.equipos).toFixed(1) : '—';
   const tiles = [
     {n:k.total,       l:'Total Baterías'},
     {n:listasTxt,     l:'Listas Ahora'},
     {n:k.enUso,       l:'En Uso'},
-    {n:k.dispon,      l:'Disponibles'},
+    {n:bxe,           l:'Baterías x Equipo'},
     {n:pct+'%',       l:'% Disponibilidad', good:true},
   ];
   document.getElementById('kpis').innerHTML = tiles.map(t=>
@@ -242,7 +266,8 @@ function render(data){
     const cfg = CONFIG.MINIMOS[k] || {};
     const nombre = cfg.nombre || k;
     const min = (cfg.min!=null?cfg.min:CONFIG.MIN_DEFAULT);
-    return `<div class="pool"><h3>${nombre}</h3><div class="chart">${chartSVG(data.pools[k],min,yMax)}</div></div>`;
+    const rat = (data.ratios && data.ratios[k]) ? `<div class="poolsub">${data.ratios[k]} baterías por equipo</div>` : '';
+    return `<div class="pool"><h3>${nombre}</h3>${rat}<div class="chart">${chartSVG(data.pools[k],min,yMax)}</div></div>`;
   }).join('') || '<div style="color:var(--muted)">El histórico por pool (gráficos) no tiene datos recientes. Las tarjetas de arriba sí están en vivo.</div>';
 
   // sello de fecha
