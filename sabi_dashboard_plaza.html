@@ -115,37 +115,28 @@ async function supaGet(path){
 
 /* ---- Trae y arma los datos reales ---- */
 async function loadLive(){
-  const desde = new Date(Date.now() - CONFIG.DIAS_HISTORIAL*864e5).toISOString();
-  const rows = await supaGet(
-    '/rest/v1/pool_health_log?select=snapshot_at,battery_pool,total_activas,en_uso,disponibles,baterias_8mas'
-    + '&snapshot_at=gte.' + desde + '&order=snapshot_at.asc');
+  // ---- KPIs EN VIVO: una fila por batería en battery_status ----
+  const st = await supaGet('/rest/v1/battery_status?select=battery_id,status');
+  let total = st.length, enUso = 0, listas = 0;
+  st.forEach(r=>{
+    if(r.status === 'en_equipo')  enUso++;
+    if(r.status === 'inventario') listas++;
+  });
+  const dispon = total - enUso;   // disponibles = todo lo que no está en uso
 
-  // Listas = baterías cuyo estado actual es 'inventario'
-  let listas = null;
-  try{
-    const inv = await supaGet('/rest/v1/battery_status?select=battery_id&status=eq.inventario');
-    listas = inv.length;
-  }catch(e){ listas = null; }
-
-  // agrupar por pool
+  // ---- Histórico por pool (si pool_health_log tiene datos; sin filtro de fecha) ----
   const pools = {};
   let maxTs = '';
-  rows.forEach(r=>{
-    if(r.snapshot_at > maxTs) maxTs = r.snapshot_at;
-    (pools[r.battery_pool] = pools[r.battery_pool] || []).push(r);
-  });
+  try{
+    const rows = await supaGet('/rest/v1/pool_health_log?select=snapshot_at,battery_pool,disponibles&order=snapshot_at.desc&limit=4000');
+    rows.reverse(); // de más viejo a más nuevo
+    rows.forEach(r=>{
+      if(r.snapshot_at > maxTs) maxTs = r.snapshot_at;
+      (pools[r.battery_pool] = pools[r.battery_pool] || []).push(r);
+    });
+  }catch(e){ /* sin histórico por pool */ }
 
-  // KPIs = suma de la última foto (maxTs) por pool
-  let total=0, enUso=0, dispon=0, ocho=0;
-  Object.values(pools).forEach(arr=>{
-    const last = arr[arr.length-1];
-    total += (+last.total_activas||0);
-    enUso += (+last.en_uso||0);
-    dispon += (+last.disponibles||0);
-    ocho  += (+last.baterias_8mas||0);
-  });
-
-  return { pools, maxTs, kpis:{ total, enUso, dispon, ocho, listas } };
+  return { pools, maxTs, kpis:{ total, enUso, dispon, ocho:0, listas } };
 }
 
 /* ---- Datos de ejemplo (si no hay config) ---- */
@@ -233,7 +224,7 @@ function render(data){
     const nombre = cfg.nombre || k;
     const min = (cfg.min!=null?cfg.min:CONFIG.MIN_DEFAULT);
     return `<div class="pool"><h3>${nombre}</h3><div class="chart">${chartSVG(data.pools[k],min,yMax)}</div></div>`;
-  }).join('') || '<div style="color:var(--muted)">Sin datos de pools todavía.</div>';
+  }).join('') || '<div style="color:var(--muted)">El histórico por pool (gráficos) no tiene datos recientes. Las tarjetas de arriba sí están en vivo.</div>';
 
   // sello de fecha
   const d = data.maxTs ? new Date(data.maxTs) : new Date();
