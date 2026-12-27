@@ -92,11 +92,11 @@ const CONFIG = {
   // Mínimo recomendado por pool. La clave es el valor de "battery_pool".
   // Ajusta los números y, si quieres, pon un nombre bonito para mostrar.
   MINIMOS: {
-    // "Batt A": { nombre: "Sit-Down",        min: 2 },
-    // "Batt B": { nombre: "RR 20\"",          min: 5 },
-    // "Batt C": { nombre: "RR 16\"",          min: 5 },
-    // "Batt D": { nombre: "Rider Pallet",     min: 12 },
-    // "Batt E": { nombre: "Stockpicker",      min: 2 },
+    "Batt D": { nombre: "Rider Pallet",      min: 12 },
+    "Batt A": { nombre: "Sit-Down",          min: 2 },
+    "Batt E": { nombre: "Stockpicker",       min: 2 },
+    "Batt B": { nombre: "Torres Altas",      min: 3 },
+    "Batt C": { nombre: "Torres Bajas + RC", min: 5 },
   },
   MIN_DEFAULT: 2          // mínimo a usar si un pool no está en MINIMOS
 };
@@ -210,7 +210,13 @@ function chartSVG(series, min, yMax){
 function render(data){
   renderKpis(data.kpis);
 
-  const poolKeys = Object.keys(data.pools).sort();
+  let poolKeys;
+  if(Object.keys(CONFIG.MINIMOS).length){
+    // solo los pools configurados, en el orden del config (esconde los demás)
+    poolKeys = Object.keys(CONFIG.MINIMOS).filter(k => data.pools[k] && data.pools[k].length);
+  } else {
+    poolKeys = Object.keys(data.pools).sort();
+  }
   // escala Y compartida
   let maxV=0;
   poolKeys.forEach(k=>{ data.pools[k].forEach(r=>{ if(+r.disponibles>maxV) maxV=+r.disponibles; });
