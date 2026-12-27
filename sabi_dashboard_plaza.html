@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SABI · Battery Performance</title>
+<style>
+  :root{
+    --bg:#000; --panel:#0a0a0a; --border:#2b2b2b; --text:#fff; --muted:#9aa0a6;
+    --green:#8ee53f; --orange:#f5a623; --grid:#1c1c1c; --red:#ff5a5a; --warndim:#3a2e12;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{background:var(--bg);color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    padding:18px 26px;display:flex;flex-direction:column;gap:14px;min-height:100vh}
+  header{display:flex;align-items:center;justify-content:space-between;gap:16px}
+  .brand{display:flex;align-items:center;gap:14px}
+  .logo{display:flex;align-items:flex-end;gap:3px;height:38px}
+  .logo .bar{width:7px;border-radius:3px}
+  .logo .bar.g{background:var(--green)} .logo .bar.w{background:#fff}
+  .wordmark{font-size:38px;font-weight:800;letter-spacing:1px;line-height:1}
+  .wordmark .bi{color:var(--green)}
+  h1{font-size:29px;font-weight:800;text-align:center;flex:1}
+  .meta{text-align:right;line-height:1.5}
+  .meta .client{font-size:15px;font-weight:800}
+  .meta .upd{font-size:13px;font-style:italic;color:var(--muted)}
+  .badge{font-size:11px;border:1px solid var(--border);border-radius:20px;padding:2px 10px;color:var(--muted)}
+  .badge.demo{color:var(--orange);border-color:var(--orange);background:var(--warndim)}
+  .kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:16px}
+  .card{border:1px solid var(--border);border-radius:8px;padding:14px 18px;background:var(--panel);
+    min-height:86px;display:flex;flex-direction:column;justify-content:center}
+  .card .num{font-size:44px;font-weight:800;line-height:1}
+  .card .lbl{font-size:14px;color:#d6d6d6;margin-top:6px}
+  .card.good .num{color:var(--green)}
+  .section-title{font-size:22px;font-weight:600;margin-top:2px}
+  .pools{display:grid;gap:18px;flex:1}
+  .pool{display:flex;flex-direction:column;gap:6px;min-width:0}
+  .pool h3{font-size:16px;font-weight:700}
+  .pool .chart{flex:1;min-height:150px}
+  svg{width:100%;height:100%;display:block}
+  .axis{fill:var(--muted);font-size:11px}
+  .vlabel{fill:#fff;font-size:11px;font-weight:700}
+  .mlabel{fill:var(--orange);font-size:11px;font-weight:700}
+  .legend{display:flex;justify-content:center;gap:34px;align-items:center;padding-top:4px;flex-wrap:wrap}
+  .legend span{display:flex;align-items:center;gap:8px;font-size:14px;color:#d6d6d6}
+  .dot{width:12px;height:12px;border-radius:50%}
+  .dot.g{background:var(--green)} .dot.o{background:var(--orange)}
+</style>
+</head>
+<body>
+
+  <header>
+    <div class="brand">
+      <div class="logo" aria-hidden="true">
+        <div class="bar g" style="height:16px"></div>
+        <div class="bar w" style="height:32px"></div>
+        <div class="bar g" style="height:23px"></div>
+        <div class="bar w" style="height:38px"></div>
+      </div>
+      <div class="wordmark">SA<span class="bi">BI</span></div>
+    </div>
+    <h1>Battery Performance Dashboard</h1>
+    <div class="meta">
+      <div class="client" id="clientName">Plaza Foods System</div>
+      <div class="upd">Actualizado: <span id="updated">—</span></div>
+    </div>
+  </header>
+
+  <section class="kpis" id="kpis"></section>
+
+  <div class="section-title">Estado por Pool</div>
+  <section class="pools" id="pools"></section>
+
+  <div class="legend">
+    <span><i class="dot g"></i>Disponibles</span>
+    <span><i class="dot o"></i>Mínimo Recomendado</span>
+    <span class="badge" id="modeBadge"></span>
+  </div>
+
+<script>
+/* =================================================================== */
+/*  CONFIGURACIÓN — PEGA AQUÍ TUS DATOS DE SUPABASE (los copias de tu  */
+/*  app index.html). Sin esto, el dashboard muestra datos de ejemplo.  */
+/* =================================================================== */
+const CONFIG = {
+  CLIENTE:   "Plaza Foods System",
+  SUPA_URL:  "https://yfdrzhimcvlgetdqcugz.supabase.co",
+  SUPA_KEY:  "sb_publishable_8i_KMVIV9d0dtVbiaZTiiQ_6iwGq1PQ",
+  DIAS_HISTORIAL: 60,     // cuántos días de historia mostrar en los gráficos
+  REFRESH_MIN: 5,         // cada cuántos minutos se actualiza solo
+  // Mínimo recomendado por pool. La clave es el valor de "battery_pool".
+  // Ajusta los números y, si quieres, pon un nombre bonito para mostrar.
+  MINIMOS: {
+    // "Batt A": { nombre: "Sit-Down",        min: 2 },
+    // "Batt B": { nombre: "RR 20\"",          min: 5 },
+    // "Batt C": { nombre: "RR 16\"",          min: 5 },
+    // "Batt D": { nombre: "Rider Pallet",     min: 12 },
+    // "Batt E": { nombre: "Stockpicker",      min: 2 },
+  },
+  MIN_DEFAULT: 2          // mínimo a usar si un pool no está en MINIMOS
+};
+/* =================================================================== */
+
+const LIVE = !!(CONFIG.SUPA_URL && CONFIG.SUPA_KEY);
+document.getElementById('clientName').textContent = CONFIG.CLIENTE;
+
+async function supaGet(path){
+  const res = await fetch(CONFIG.SUPA_URL + path, {
+    headers: { apikey: CONFIG.SUPA_KEY, Authorization: 'Bearer ' + CONFIG.SUPA_KEY }
+  });
+  if(!res.ok) throw new Error('Supabase ' + res.status);
+  return res.json();
+}
+
+/* ---- Trae y arma los datos reales ---- */
+async function loadLive(){
+  const desde = new Date(Date.now() - CONFIG.DIAS_HISTORIAL*864e5).toISOString();
+  const rows = await supaGet(
+    '/rest/v1/pool_health_log?select=snapshot_at,battery_pool,total_activas,en_uso,disponibles,baterias_8mas'
+    + '&snapshot_at=gte.' + desde + '&order=snapshot_at.asc');
+
+  // Listas = baterías cuyo estado actual es 'inventario'
+  let listas = null;
+  try{
+    const inv = await supaGet('/rest/v1/battery_status?select=battery_id&status=eq.inventario');
+    listas = inv.length;
+  }catch(e){ listas = null; }
+
+  // agrupar por pool
+  const pools = {};
+  let maxTs = '';
+  rows.forEach(r=>{
+    if(r.snapshot_at > maxTs) maxTs = r.snapshot_at;
+    (pools[r.battery_pool] = pools[r.battery_pool] || []).push(r);
+  });
+
+  // KPIs = suma de la última foto (maxTs) por pool
+  let total=0, enUso=0, dispon=0, ocho=0;
+  Object.values(pools).forEach(arr=>{
+    const last = arr[arr.length-1];
+    total += (+last.total_activas||0);
+    enUso += (+last.en_uso||0);
+    dispon += (+last.disponibles||0);
+    ocho  += (+last.baterias_8mas||0);
+  });
+
+  return { pools, maxTs, kpis:{ total, enUso, dispon, ocho, listas } };
+}
+
+/* ---- Datos de ejemplo (si no hay config) ---- */
+function demoData(){
+  const defs = [
+    {pool:"Rider Pallet", min:12, lo:22, hi:34, end:27},
+    {pool:"Sit-Down",     min:2,  lo:2,  hi:4,  end:3},
+    {pool:"Stockpicker",  min:2,  lo:1,  hi:2,  end:2},
+    {pool:"Torres Altas", min:3,  lo:8,  hi:14, end:10},
+    {pool:"Torres Bajas + RC", min:5, lo:14, hi:20, end:18},
+  ];
+  function rng(s){return function(){s|=0;s=s+0x6D2B79F5|0;let t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
+  const pools={}; const now=Date.now();
+  defs.forEach((d,i)=>{
+    const r=rng(900+i*7); const arr=[]; let v=(d.lo+d.hi)/2;
+    for(let k=0;k<46;k++){ v+=(r()-0.5)*(d.hi-d.lo)*0.5; v=Math.max(d.lo,Math.min(d.hi,v));
+      arr.push({snapshot_at:new Date(now-(46-k)*864e5).toISOString(), battery_pool:d.pool, disponibles:Math.round(v)});}
+    arr[arr.length-1].disponibles=d.end;
+    CONFIG.MINIMOS[d.pool]={nombre:d.pool,min:d.min};
+    pools[d.pool]=arr;
+  });
+  const kpis={total:96,enUso:32,dispon:60,ocho:7,listas:58};
+  return { pools, maxTs:new Date().toISOString(), kpis };
+}
+
+/* ---- Render KPIs ---- */
+function renderKpis(k){
+  const pct = k.total ? Math.round((k.listas!=null?k.listas:k.dispon)/k.total*100) : 0;
+  const listasTxt = k.listas!=null ? k.listas : '—';
+  const tiles = [
+    {n:k.total,       l:'Total Baterías'},
+    {n:listasTxt,     l:'Listas Ahora'},
+    {n:k.enUso,       l:'En Uso'},
+    {n:k.dispon,      l:'Disponibles'},
+    {n:pct+'%',       l:'% Disponibilidad', good:true},
+  ];
+  document.getElementById('kpis').innerHTML = tiles.map(t=>
+    `<div class="card ${t.good?'good':''}"><div class="num">${t.n}</div><div class="lbl">${t.l}</div></div>`).join('');
+}
+
+/* ---- Render un gráfico de pool ---- */
+function chartSVG(series, min, yMax){
+  const W=320,H=250,padL=26,padR=30,padT=12,padB=22;
+  const n=series.length;
+  const xFor=i=>padL+(n<2?0:(i/(n-1))*(W-padL-padR));
+  const yFor=v=>padT+(1-v/yMax)*(H-padT-padB);
+  let svg=`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">`;
+  const step = yMax<=12?2:(yMax<=25?5:5);
+  for(let g=0; g<=yMax; g+=step){
+    const y=yFor(g);
+    svg+=`<line x1="${padL}" y1="${y}" x2="${W-padR}" y2="${y}" stroke="var(--grid)"/>`;
+    svg+=`<text class="axis" x="${padL-6}" y="${y+3}" text-anchor="end">${g}</text>`;
+  }
+  const ym=yFor(min);
+  svg+=`<line x1="${padL}" y1="${ym}" x2="${W-padR}" y2="${ym}" stroke="var(--orange)" stroke-width="2.5"/>`;
+  svg+=`<text class="mlabel" x="${(padL+W-padR)/2}" y="${ym-5}" text-anchor="middle">${min}</text>`;
+  if(n){
+    let d=`M ${xFor(0)} ${yFor(series[0].disponibles)}`;
+    for(let i=1;i<n;i++){ d+=` L ${xFor(i)} ${yFor(series[i-1].disponibles)} L ${xFor(i)} ${yFor(series[i].disponibles)}`; }
+    svg+=`<path d="${d}" fill="none" stroke="var(--green)" stroke-width="2.3" stroke-linejoin="round"/>`;
+    const last=series[n-1].disponibles;
+    svg+=`<text class="vlabel" x="${W-padR-2}" y="${yFor(last)-6}" text-anchor="end">${last}</text>`;
+    const first=series[0].disponibles;
+    svg+=`<text class="vlabel" x="${padL+8}" y="${yFor(first)-6}" text-anchor="middle">${first}</text>`;
+  }
+  svg+=`</svg>`;
+  return svg;
+}
+
+/* ---- Render todo ---- */
+function render(data){
+  renderKpis(data.kpis);
+
+  const poolKeys = Object.keys(data.pools).sort();
+  // escala Y compartida
+  let maxV=0;
+  poolKeys.forEach(k=>{ data.pools[k].forEach(r=>{ if(+r.disponibles>maxV) maxV=+r.disponibles; });
+    const m=(CONFIG.MINIMOS[k]&&CONFIG.MINIMOS[k].min)||CONFIG.MIN_DEFAULT; if(m>maxV)maxV=m; });
+  const yMax=Math.max(10, Math.ceil((maxV*1.12)/5)*5);
+
+  const cont=document.getElementById('pools');
+  cont.style.gridTemplateColumns = `repeat(${Math.min(poolKeys.length||1,5)}, 1fr)`;
+  cont.innerHTML = poolKeys.map(k=>{
+    const cfg = CONFIG.MINIMOS[k] || {};
+    const nombre = cfg.nombre || k;
+    const min = (cfg.min!=null?cfg.min:CONFIG.MIN_DEFAULT);
+    return `<div class="pool"><h3>${nombre}</h3><div class="chart">${chartSVG(data.pools[k],min,yMax)}</div></div>`;
+  }).join('') || '<div style="color:var(--muted)">Sin datos de pools todavía.</div>';
+
+  // sello de fecha
+  const d = data.maxTs ? new Date(data.maxTs) : new Date();
+  document.getElementById('updated').textContent =
+    d.toLocaleString('es-PR',{month:'2-digit',day:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit',hour12:true});
+}
+
+async function run(){
+  const badge=document.getElementById('modeBadge');
+  try{
+    if(LIVE){
+      badge.className='badge'; badge.textContent='En vivo';
+      render(await loadLive());
+    } else {
+      badge.className='badge demo'; badge.textContent='MODO DEMO · falta configurar Supabase';
+      render(demoData());
+    }
+  }catch(e){
+    badge.className='badge demo'; badge.textContent='Sin conexión — mostrando ejemplo ('+e.message+')';
+    render(demoData());
+  }
+}
+run();
+setInterval(run, Math.max(1,CONFIG.REFRESH_MIN)*60000);
+</script>
+</body>
+</html>
