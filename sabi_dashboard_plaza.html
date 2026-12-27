@@ -27,7 +27,7 @@
   .meta .upd{font-size:13px;font-style:italic;color:var(--muted)}
   .badge{font-size:11px;border:1px solid var(--border);border-radius:20px;padding:2px 10px;color:var(--muted)}
   .badge.demo{color:var(--orange);border-color:var(--orange);background:var(--warndim)}
-  .kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:16px}
+  .kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:16px}
   .card{border:1px solid var(--border);border-radius:8px;padding:14px 18px;background:var(--panel);
     min-height:86px;display:flex;flex-direction:column;justify-content:center}
   .card .num{font-size:44px;font-weight:800;line-height:1}
@@ -202,12 +202,10 @@ function demoData(){
 function renderKpis(k){
   const pct = k.total ? Math.round((k.listas!=null?k.listas:k.dispon)/k.total*100) : 0;
   const listasTxt = k.listas!=null ? k.listas : '—';
-  const bxe = (k.equipos && k.equipos>0) ? (k.total/k.equipos).toFixed(1) : '—';
   const tiles = [
     {n:k.total,       l:'Total Baterías'},
     {n:listasTxt,     l:'Listas Ahora'},
     {n:k.enUso,       l:'En Uso'},
-    {n:bxe,           l:'Baterías x Equipo'},
     {n:pct+'%',       l:'% Disponibilidad', good:true},
   ];
   document.getElementById('kpis').innerHTML = tiles.map(t=>
